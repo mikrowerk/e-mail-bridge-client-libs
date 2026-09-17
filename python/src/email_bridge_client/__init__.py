@@ -40,12 +40,18 @@ from .models import (
     TenantAddress,
     TenantMasterData,
 )
-from .webhook import is_test_mode, parse_webhook_payload, verify_bearer_token
+from .webhook import (
+    WebhookPayload,
+    is_test_mode,
+    parse_webhook_payload,
+    parse_webhook_request,
+    verify_bearer_token,
+)
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 #: API spec version this release was verified against (spec/business-document-api.yaml).
-SPEC_VERSION = "0.19.0"
+SPEC_VERSION = "0.20.0"
 
 __all__ = [
     "DEFAULT_TIMEOUT",
@@ -87,8 +93,10 @@ __all__ = [
     "TenantAddress",
     "TenantMasterData",
     "TransportError",
+    "WebhookPayload",
     "fetch_client_config",
     "is_test_mode",
     "parse_webhook_payload",
+    "parse_webhook_request",
     "verify_bearer_token",
 ]

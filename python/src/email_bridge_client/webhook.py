@@ -6,6 +6,13 @@ Framework-free pure functions, usable from any HTTP receiver (Odoo
 validation pings as ``?mode=test`` with an empty ``uuids`` array; when the
 Action is configured with bearer/JWT auth it adds
 ``Authorization: Bearer <token>``.
+
+Since spec 0.20.0 a *forced* delivery (a user override in the bridge GUI)
+is sent as its own request ``{"uuids": [...], "force_import": true}`` —
+never mixed with regular UUIDs. The receiver must import those messages
+without applying its own import filter. Regular deliveries omit the key.
+Use :func:`parse_webhook_request` to read the flag;
+:func:`parse_webhook_payload` keeps returning the bare UUID list.
 """
 
 from __future__ import annotations
@@ -14,9 +21,37 @@ import hmac
 import json
 import uuid as uuidlib
 from collections.abc import Mapping
+from dataclasses import dataclass
 from urllib.parse import parse_qs
 
 from .exceptions import InvalidWebhookPayload
+
+
+@dataclass(frozen=True, slots=True)
+class WebhookPayload:
+    """A parsed webhook request body (spec 0.20.0).
+
+    ``force_import`` is ``True`` for a forced delivery — the bridge asks the
+    receiver to bypass its own import filter for these UUIDs.
+    """
+
+    uuids: list[str]
+    force_import: bool = False
+
+
+def parse_webhook_request(body: bytes | str) -> WebhookPayload:
+    """Validate a webhook request body and return UUIDs plus the force flag.
+
+    Raises :class:`InvalidWebhookPayload` for anything that is not a JSON
+    object with a ``uuids`` array of UUID strings, or whose ``force_import``
+    is present but not a boolean. An absent ``force_import`` means ``False``.
+    """
+    data = _load_object(body)
+    uuids = _uuids_from(data)
+    force = data.get("force_import", False)
+    if not isinstance(force, bool):
+        raise InvalidWebhookPayload(f"force_import must be a boolean, got {type(force).__name__}")
+    return WebhookPayload(uuids=uuids, force_import=force)
 
 
 def parse_webhook_payload(body: bytes | str) -> list[str]:
@@ -24,16 +59,25 @@ def parse_webhook_payload(body: bytes | str) -> list[str]:
 
     An empty list is a valid result (test ping). Raises
     :class:`InvalidWebhookPayload` for anything that is not a JSON object
-    with a ``uuids`` array of UUID strings.
+    with a ``uuids`` array of UUID strings. Ignores ``force_import``; use
+    :func:`parse_webhook_request` when the flag matters.
     """
+    return _uuids_from(_load_object(body))
+
+
+def _load_object(body: bytes | str) -> dict:
     try:
         data = json.loads(body)
     except (ValueError, UnicodeDecodeError) as exc:
         raise InvalidWebhookPayload(f"body is not valid JSON: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("uuids"), list):
         raise InvalidWebhookPayload('body must be a JSON object with a "uuids" array')
+    return data
+
+
+def _uuids_from(data: Mapping[str, object]) -> list[str]:
     uuids: list[str] = []
-    for item in data["uuids"]:
+    for item in data["uuids"]:  # type: ignore[index]
         if not isinstance(item, str):
             raise InvalidWebhookPayload(f"uuids entries must be strings, got {type(item).__name__}")
         try:

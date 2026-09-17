@@ -8,10 +8,10 @@ from conftest import BASE_URL, CONNECTED_SYSTEM_ID, EXTERNAL_UUID, MESSAGE_ID, T
 from email_bridge_client import (
     ApiError,
     AuthenticationError,
-    RecordLink,
     ForbiddenError,
     IngestionClient,
     NotFoundError,
+    RecordLink,
     ServerError,
     TransportError,
     fetch_client_config,
@@ -184,6 +184,66 @@ class TestDiscovery:
         )
         with pytest.raises(TransportError):
             fetch_client_config(BASE_URL)
+
+
+class TestSkippedStatus:
+    @responses.activate
+    def test_report_skipped_posts_reason_without_links(
+        self, client: IngestionClient, skipped_status_payload: dict
+    ):
+        rsp = responses.post(
+            f"{MSG_URL}/connected_system_status",
+            json=skipped_status_payload,
+            status=201,
+        )
+        cs = client.report_skipped(
+            MESSAGE_ID, EXTERNAL_UUID, "not_whitelisted", "partner: no match; record: none"
+        )
+        assert cs.status == "skipped"
+        assert cs.reason_code == "not_whitelisted"
+        assert cs.reason_detail == "partner: no match; record: none; labels: news"
+        assert cs.links == ()
+        import json
+
+        assert json.loads(rsp.calls[0].request.body) == {
+            "external_uuid": EXTERNAL_UUID,
+            "status": "skipped",
+            "reason_code": "not_whitelisted",
+            "reason_detail": "partner: no match; record: none",
+        }
+
+    @responses.activate
+    def test_report_skipped_omits_empty_detail(
+        self, client: IngestionClient, skipped_status_payload: dict
+    ):
+        rsp = responses.post(
+            f"{MSG_URL}/connected_system_status",
+            json=skipped_status_payload,
+            status=201,
+        )
+        client.report_skipped(MESSAGE_ID, EXTERNAL_UUID, "not_whitelisted")
+        import json
+
+        assert json.loads(rsp.calls[0].request.body) == {
+            "external_uuid": EXTERNAL_UUID,
+            "status": "skipped",
+            "reason_code": "not_whitelisted",
+        }
+
+    def test_report_skipped_requires_reason_code(self, client: IngestionClient):
+        with pytest.raises(ValueError, match="reason_code"):
+            client.report_skipped(MESSAGE_ID, EXTERNAL_UUID, "")
+
+    @responses.activate
+    def test_report_skipped_400_raises_api_error(self, client: IngestionClient):
+        responses.post(
+            f"{MSG_URL}/connected_system_status",
+            json={"code": "BAD_REQUEST", "message": "a skipped status cannot carry links"},
+            status=400,
+        )
+        with pytest.raises(ApiError) as excinfo:
+            client.report_skipped(MESSAGE_ID, EXTERNAL_UUID, "not_whitelisted")
+        assert excinfo.value.status_code == 400
 
 
 class TestConnectedSystemStatus:

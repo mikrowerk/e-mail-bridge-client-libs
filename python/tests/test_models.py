@@ -216,6 +216,25 @@ class TestConnectedSystemStatus:
         cs = ConnectedSystemStatus.from_dict(payload)
         assert cs.links == ()
 
+    def test_from_dict_reason_fields_default_empty(self, connected_system_status_payload: dict):
+        cs = ConnectedSystemStatus.from_dict(connected_system_status_payload)
+        assert cs.reason_code == "" and cs.reason_detail == ""
+        # a 0.19 server response without the fields parses the same way
+        legacy = {
+            k: v
+            for k, v in connected_system_status_payload.items()
+            if k not in ("reason_code", "reason_detail")
+        }
+        cs = ConnectedSystemStatus.from_dict(legacy)
+        assert cs.reason_code == "" and cs.reason_detail == ""
+
+    def test_from_dict_skipped(self, skipped_status_payload: dict):
+        cs = ConnectedSystemStatus.from_dict(skipped_status_payload)
+        assert cs.status == "skipped"
+        assert cs.reason_code == "not_whitelisted"
+        assert cs.reason_detail.startswith("partner: no match")
+        assert cs.links == ()
+
 
 class TestRecordLink:
     def test_to_dict_omits_absent_title_and_path(self):

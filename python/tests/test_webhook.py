@@ -6,8 +6,10 @@ import pytest
 
 from email_bridge_client import (
     InvalidWebhookPayload,
+    WebhookPayload,
     is_test_mode,
     parse_webhook_payload,
+    parse_webhook_request,
     verify_bearer_token,
 )
 
@@ -84,3 +86,47 @@ class TestVerifyBearerToken:
     )
     def test_cases(self, header, expected_token: str, ok: bool):
         assert verify_bearer_token(header, expected_token) is ok
+
+
+class TestParseWebhookRequest:
+    @pytest.mark.parametrize(
+        ("name", "body", "expected"),
+        [
+            (
+                "regular delivery, flag absent",
+                json.dumps({"uuids": [VALID_UUID]}),
+                WebhookPayload(uuids=[VALID_UUID], force_import=False),
+            ),
+            (
+                "forced delivery",
+                json.dumps({"uuids": [VALID_UUID], "force_import": True}),
+                WebhookPayload(uuids=[VALID_UUID], force_import=True),
+            ),
+            (
+                "explicit false",
+                json.dumps({"uuids": [VALID_UUID], "force_import": False}),
+                WebhookPayload(uuids=[VALID_UUID], force_import=False),
+            ),
+            ("test ping", json.dumps({"uuids": []}), WebhookPayload(uuids=[], force_import=False)),
+        ],
+    )
+    def test_valid(self, name: str, body: str, expected: WebhookPayload):
+        assert parse_webhook_request(body) == expected
+
+    @pytest.mark.parametrize(
+        ("name", "body"),
+        [
+            ("force_import not a bool", json.dumps({"uuids": [VALID_UUID], "force_import": "yes"})),
+            ("force_import int", json.dumps({"uuids": [VALID_UUID], "force_import": 1})),
+            ("invalid uuid", json.dumps({"uuids": ["nope"], "force_import": True})),
+            ("not an object", json.dumps([VALID_UUID])),
+        ],
+    )
+    def test_invalid(self, name: str, body: str):
+        with pytest.raises(InvalidWebhookPayload):
+            parse_webhook_request(body)
+
+    def test_legacy_parser_ignores_flag(self):
+        assert parse_webhook_payload(json.dumps({"uuids": [VALID_UUID], "force_import": True})) == [
+            VALID_UUID
+        ]

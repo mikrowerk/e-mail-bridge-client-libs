@@ -14,7 +14,7 @@ info:
     Fields marked `writeOnly` (tenant `attachment_store_secrets`; mailbox
     credential `credentials`; action `auth_credentials`) are accepted on
     write but never returned in any response.
-  version: 0.19.0
+  version: 0.20.0
 
 servers:
   - url: localhost:8080/api/v1
@@ -889,6 +889,13 @@ paths:
         Link URLs must be absolute and match the system's registered
         base_web_url (mismatch → 400); only the relative path is stored.
         `mailbox_id` and `created_by_user_id` are derived server-side.
+
+        A `skipped` report (status `skipped`, `reason_code` required, no
+        links) records that the connected system deliberately did not import
+        the message; it replaces an `imported` entry and its links like any
+        full-state report, and a later `imported` report replaces it again.
+        Adding links to a `skipped` entry via the links endpoint flips it to
+        `imported` and clears the reason.
       security:
         - BearerAuth: []
       requestBody:
@@ -1339,7 +1346,7 @@ paths:
       description: |
         Full-state semantics: replaces an existing entry of the same
         (message, connected system) and ALL of its links with the posted
-        state. See reportConnectedSystemStatus.
+        state. Supports `skipped` reports. See reportConnectedSystemStatus.
       security:
         - BearerAuth: []
       requestBody:
@@ -3594,11 +3601,13 @@ components:
 
     ConnectedSystemStatusValue:
       type: string
-      enum: [imported]
+      enum: [imported, skipped]
       description: >-
-        The single valid status value: the message was processed by the
-        connected system. Failure cases are handled on the consumer side and
-        never reported to the bridge.
+        `imported` = the message was processed by the connected system (record
+        links may accompany it). `skipped` = the connected system evaluated the
+        message and deliberately did not import it (e.g. its import whitelist
+        did not match); it carries a `reason_code` and never any links. Failure
+        cases are still handled on the consumer side and never reported.
 
     LinkKind:
       type: string
@@ -3657,12 +3666,27 @@ components:
           description: Identifies the reporting connected system (registered in the message's tenant).
         status:
           $ref: '#/components/schemas/ConnectedSystemStatusValue'
+        reason_code:
+          type: string
+          pattern: '^[a-z0-9_]+$'
+          maxLength: 64
+          description: >-
+            Machine-readable reason of a `skipped` report (consumer vocabulary,
+            opaque to the bridge, used as a facet key). Required when `status`
+            is `skipped`; rejected (400) when `status` is `imported`.
+        reason_detail:
+          type: string
+          maxLength: 2000
+          description: >-
+            Optional human-readable explanation of a `skipped` report.
+            Rejected (400) when `status` is `imported`.
         links:
           type: array
           maxItems: 32
           description: >-
             Full state of the record links — an existing entry and ALL of its
-            links are replaced. May be empty or absent (no records).
+            links are replaced. May be empty or absent (no records). Must be
+            empty or absent when `status` is `skipped` (400 otherwise).
           items:
             $ref: '#/components/schemas/RecordLinkInput'
 
@@ -3695,7 +3719,7 @@ components:
 
     ConnectedSystemStatusResponse:
       type: object
-      required: [id, tenant_id, message_id, mailbox_id, connected_system_id, external_uuid, connected_system_name, status, links, created_by_user_id, created_at]
+      required: [id, tenant_id, message_id, mailbox_id, connected_system_id, external_uuid, connected_system_name, status, reason_code, reason_detail, links, created_by_user_id, created_at]
       properties:
         id:
           type: string
@@ -3723,9 +3747,15 @@ components:
           description: Human-readable name of the connected system at serve time.
         status:
           $ref: '#/components/schemas/ConnectedSystemStatusValue'
+        reason_code:
+          type: string
+          description: Reason code of a `skipped` entry; empty for `imported`.
+        reason_detail:
+          type: string
+          description: Reason detail of a `skipped` entry; empty for `imported`.
         links:
           type: array
-          description: Normalized record links; empty when none were reported.
+          description: Normalized record links; empty when none were reported (always empty for `skipped`).
           items:
             $ref: '#/components/schemas/RecordLink'
         created_by_user_id:

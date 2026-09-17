@@ -765,7 +765,12 @@ class ClientConfig:
 class ConnectedSystemStatus:
     """The current processing report of one connected system for a message
     (spec 0.18.0: ConnectedSystemStatusResponse). Exactly one entry exists
-    per (message, connected system); a re-report replaces it."""
+    per (message, connected system); a re-report replaces it.
+
+    Since spec 0.20.0 ``status`` is ``"imported"`` or ``"skipped"``; a skipped
+    report carries ``reason_code`` (consumer vocabulary, opaque to the bridge)
+    and an optional ``reason_detail`` and never any links. Both reason fields
+    are empty strings for imported reports (and for 0.19 servers)."""
 
     id: str
     tenant_id: str
@@ -777,6 +782,8 @@ class ConnectedSystemStatus:
     status: str
     created_by_user_id: str
     created_at: datetime
+    reason_code: str = ""
+    reason_detail: str = ""
     links: tuple[RecordLink, ...] = ()
 
     @classmethod
@@ -792,6 +799,8 @@ class ConnectedSystemStatus:
             status=d["status"],
             created_by_user_id=d["created_by_user_id"],
             created_at=_parse_datetime(d["created_at"]),
+            reason_code=d.get("reason_code") or "",
+            reason_detail=d.get("reason_detail") or "",
             links=tuple(RecordLink.from_dict(x) for x in d.get("links") or ()),
         )
 

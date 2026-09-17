@@ -231,6 +231,43 @@ class IngestionClient:
         )
         return ConnectedSystemStatus.from_dict(resp.json())
 
+    def report_skipped(
+        self,
+        message_id: str,
+        external_uuid: str,
+        reason_code: str,
+        reason_detail: str = "",
+    ) -> ConnectedSystemStatus:
+        """``POST /messages/{messageId}/connected_system_status`` — report
+        that this connected system evaluated the message and deliberately
+        did NOT import it (spec 0.20.0, e.g. its import whitelist did not
+        match).
+
+        Full-state semantics like :meth:`report_imported`: an existing report
+        of the same system and all of its links are replaced; a skipped report
+        never carries links. ``reason_code`` is a slug (``^[a-z0-9_]+$``, at
+        most 64 characters) of the consumer's own vocabulary — the bridge
+        stores it opaquely and facets by it; ``reason_detail`` is free text
+        (at most 2000 characters). A later ``report_imported`` replaces the
+        skipped report; adding links to a skipped entry flips it to imported
+        server-side. Not retried automatically.
+        """
+        if not reason_code:
+            raise ValueError("reason_code must be non-empty for a skipped report")
+        body: dict[str, Any] = {
+            "external_uuid": external_uuid,
+            "status": "skipped",
+            "reason_code": reason_code,
+        }
+        if reason_detail:
+            body["reason_detail"] = reason_detail
+        resp = self._request(
+            "POST",
+            f"/messages/{_seg(message_id)}/connected_system_status",
+            json=body,
+        )
+        return ConnectedSystemStatus.from_dict(resp.json())
+
     def list_status(self, message_id: str) -> list[ConnectedSystemStatus]:
         """``GET /messages/{messageId}/connected_system_status`` — the
         current report of every connected system (at most one each)."""
