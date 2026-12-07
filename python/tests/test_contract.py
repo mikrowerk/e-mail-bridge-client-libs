@@ -124,6 +124,29 @@ class TestResponseContracts:
             request, _json_response(connected_system_status_payload, status=201)
         )
 
+    def test_connected_system_status_report_skipped(
+        self, openapi: OpenAPI, skipped_status_payload: dict
+    ):
+        request = MockRequest(
+            host_url=HOST_URL,
+            method="POST",
+            path=f"{PREFIX}/messages/{MESSAGE_ID}/connected_system_status",
+            headers={
+                "Authorization": "Bearer test-token",
+                "Content-Type": "application/json",
+            },
+            data=json.dumps(
+                {
+                    "external_uuid": skipped_status_payload["external_uuid"],
+                    "status": "skipped",
+                    "reason_code": "not_whitelisted",
+                    "reason_detail": "partner: no match",
+                }
+            ).encode(),
+        )
+        openapi.validate_request(request)
+        openapi.validate_response(request, _json_response(skipped_status_payload, status=201))
+
     def test_connected_system_status_list(
         self, openapi: OpenAPI, connected_system_status_payload: dict
     ):

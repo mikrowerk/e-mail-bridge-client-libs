@@ -164,6 +164,8 @@ def connected_system_status_payload() -> dict:
         "external_uuid": EXTERNAL_UUID,
         "connected_system_name": "Odoo Prod",
         "status": "imported",
+        "reason_code": "",
+        "reason_detail": "",
         "links": [
             {
                 "path": "/odoo/invoices/42",
@@ -282,3 +284,19 @@ def connected_system_payload() -> dict:
         "created_at": "2026-08-15T09:00:00Z",
         "updated_at": "2026-08-15T09:30:00Z",
     }
+
+
+@pytest.fixture(scope="session")
+def skipped_status_payload(connected_system_status_payload: dict) -> dict:
+    """A ``skipped`` report (spec 0.20.0): reason fields set, never any links."""
+    payload = dict(connected_system_status_payload)
+    payload.update(
+        {
+            "id": "6c8f95a1-8e4b-4d59-9f3c-2b7f0e6a3004",
+            "status": "skipped",
+            "reason_code": "not_whitelisted",
+            "reason_detail": "partner: no match; record: none; labels: news",
+            "links": [],
+        }
+    )
+    return payload

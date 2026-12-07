@@ -28,6 +28,19 @@ fetch the parsed e-mail and its attachments, report the import outcome.
   `deduplicated_by_attachment_id`); skip entries where
   `StageResultDocument.is_duplicate` / `ParsedDocument.is_duplicate` is true
   when importing documents.
+- Since spec 0.20.0 a connected system can report **`skipped`**
+  (`client.report_skipped(uuid, MY_SYSTEM_UUID, reason_code, reason_detail)`):
+  the message was evaluated and deliberately not imported, e.g. by an import
+  whitelist. `ConnectedSystemStatus` carries `reason_code`/`reason_detail`
+  (empty for imported). The bridge GUI shows skipped mail and lets a user
+  **force the import**: such a delivery arrives as its own webhook request
+  with `"force_import": true` — read it with `parse_webhook_request` and
+  bypass your import filter for those UUIDs.
+- Since client 0.10.0 (bridge TOM-260) `parse_webhook_request` also returns
+  `payload.deliveries`: one `Delivery(uuid, delivery_id)` per UUID. Delivery
+  is at-least-once; a repeated delivery keeps its `delivery_id`, so a receiver
+  that remembers delivery IDs can skip repeats. A reprocess in the bridge
+  sends a new `delivery_id`. Older bridges send no `deliveries` (empty list).
 
 ## Install
 
@@ -43,20 +56,30 @@ pip install "git+https://<host>/<org>/e-mail-bridge-client-libs.git@<tag>#subdir
 
 The dispatcher POSTs `{"uuids": ["<message-uuid>", ...]}` (up to 50 per
 batch) and sends validation pings as `?mode=test` with an empty array.
-Acknowledge fast (2xx), persist the UUIDs, process asynchronously.
+A forced delivery (user override in the bridge) comes as a separate request
+`{"uuids": [...], "force_import": true}`. Each request also lists
+`"deliveries": [{"uuid": "<message-uuid>", "delivery_id": "<id>"}, ...]`; the
+delivery ID stays the same when the bridge repeats a delivery and is a UUID
+version 7 (orders deliveries by age). Acknowledge fast (2xx), persist the
+UUIDs, process asynchronously.
 
 ```python
-from email_bridge_client import parse_webhook_payload, is_test_mode, verify_bearer_token
+from email_bridge_client import parse_webhook_request, is_test_mode, verify_bearer_token
 
 def handle_webhook(request):  # framework-agnostic sketch
     if not verify_bearer_token(request.headers.get("Authorization"), SHARED_TOKEN):
         return 401
-    uuids = parse_webhook_payload(request.body)   # raises InvalidWebhookPayload
+    payload = parse_webhook_request(request.body)  # raises InvalidWebhookPayload
     if is_test_mode(request.query_string):
-        return 200                                # validation ping
-    queue_for_import(uuids)                       # idempotent: unique constraint on uuid
+        return 200                                 # validation ping
+    for d in payload.deliveries:  # empty for older bridges
+        if already_seen(d.delivery_id):
+            continue  # repeated delivery
+        queue_for_import(d.uuid, force=payload.force_import, delivery_id=d.delivery_id)
     return 200
 ```
+
+`parse_webhook_payload(body)` (returns only the UUID list) stays available.
 
 ### Fetching and reporting (async worker)
 
@@ -88,6 +111,15 @@ replaces it, even under a different path). A re-report replaces the previous
 entry and all of its links (full-state semantics); records connected later can
 be maintained with `client.add_links(...)` / `client.remove_links(...)` —
 both idempotent.
+
+When the message is evaluated but deliberately not imported (e.g. it fails
+your import whitelist), report that instead — the bridge shows the reason and
+offers a forced re-delivery:
+
+```python
+    client.report_skipped(uuid, MY_SYSTEM_UUID, "not_whitelisted",
+                          "partner: no match; record: none; labels: news")
+```
 
 `token` is a personal access token of a service account with role
 `mailbox_user`. All errors derive from `IngestionClientError`
