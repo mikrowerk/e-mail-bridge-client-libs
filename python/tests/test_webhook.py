@@ -5,6 +5,7 @@ import json
 import pytest
 
 from email_bridge_client import (
+    Delivery,
     InvalidWebhookPayload,
     WebhookPayload,
     is_test_mode,
@@ -14,6 +15,7 @@ from email_bridge_client import (
 )
 
 VALID_UUID = "01890a5d-ac96-774b-bcce-b302099a8057"
+DELIVERY_ID = "01936f3e-5b2a-7c4d-8e9f-0a1b2c3d4e5f"
 
 
 class TestParseWebhookPayload:
@@ -108,6 +110,24 @@ class TestParseWebhookRequest:
                 WebhookPayload(uuids=[VALID_UUID], force_import=False),
             ),
             ("test ping", json.dumps({"uuids": []}), WebhookPayload(uuids=[], force_import=False)),
+            (
+                "with deliveries",
+                json.dumps(
+                    {
+                        "uuids": [VALID_UUID],
+                        "deliveries": [{"uuid": VALID_UUID, "delivery_id": DELIVERY_ID}],
+                    }
+                ),
+                WebhookPayload(
+                    uuids=[VALID_UUID],
+                    deliveries=[Delivery(uuid=VALID_UUID, delivery_id=DELIVERY_ID)],
+                ),
+            ),
+            (
+                "test ping with empty deliveries",
+                json.dumps({"uuids": [], "deliveries": []}),
+                WebhookPayload(uuids=[]),
+            ),
         ],
     )
     def test_valid(self, name: str, body: str, expected: WebhookPayload):
@@ -120,11 +140,35 @@ class TestParseWebhookRequest:
             ("force_import int", json.dumps({"uuids": [VALID_UUID], "force_import": 1})),
             ("invalid uuid", json.dumps({"uuids": ["nope"], "force_import": True})),
             ("not an object", json.dumps([VALID_UUID])),
+            ("deliveries not a list", json.dumps({"uuids": [], "deliveries": {}})),
+            ("delivery not an object", json.dumps({"uuids": [], "deliveries": [DELIVERY_ID]})),
+            (
+                "delivery without delivery_id",
+                json.dumps({"uuids": [VALID_UUID], "deliveries": [{"uuid": VALID_UUID}]}),
+            ),
+            (
+                "delivery_id not a uuid",
+                json.dumps(
+                    {
+                        "uuids": [VALID_UUID],
+                        "deliveries": [{"uuid": VALID_UUID, "delivery_id": "x"}],
+                    }
+                ),
+            ),
         ],
     )
     def test_invalid(self, name: str, body: str):
         with pytest.raises(InvalidWebhookPayload):
             parse_webhook_request(body)
+
+    def test_legacy_parser_ignores_deliveries(self):
+        body = json.dumps(
+            {
+                "uuids": [VALID_UUID],
+                "deliveries": [{"uuid": VALID_UUID, "delivery_id": DELIVERY_ID}],
+            }
+        )
+        assert parse_webhook_payload(body) == [VALID_UUID]
 
     def test_legacy_parser_ignores_flag(self):
         assert parse_webhook_payload(json.dumps({"uuids": [VALID_UUID], "force_import": True})) == [

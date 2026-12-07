@@ -36,6 +36,11 @@ fetch the parsed e-mail and its attachments, report the import outcome.
   **force the import**: such a delivery arrives as its own webhook request
   with `"force_import": true` — read it with `parse_webhook_request` and
   bypass your import filter for those UUIDs.
+- Since client 0.10.0 (bridge TOM-260) `parse_webhook_request` also returns
+  `payload.deliveries`: one `Delivery(uuid, delivery_id)` per UUID. Delivery
+  is at-least-once; a repeated delivery keeps its `delivery_id`, so a receiver
+  that remembers delivery IDs can skip repeats. A reprocess in the bridge
+  sends a new `delivery_id`. Older bridges send no `deliveries` (empty list).
 
 ## Install
 
@@ -52,7 +57,10 @@ pip install "git+https://<host>/<org>/e-mail-bridge-client-libs.git@<tag>#subdir
 The dispatcher POSTs `{"uuids": ["<message-uuid>", ...]}` (up to 50 per
 batch) and sends validation pings as `?mode=test` with an empty array.
 A forced delivery (user override in the bridge) comes as a separate request
-`{"uuids": [...], "force_import": true}`. Acknowledge fast (2xx), persist the
+`{"uuids": [...], "force_import": true}`. Each request also lists
+`"deliveries": [{"uuid": "<message-uuid>", "delivery_id": "<id>"}, ...]`; the
+delivery ID stays the same when the bridge repeats a delivery and is a UUID
+version 7 (orders deliveries by age). Acknowledge fast (2xx), persist the
 UUIDs, process asynchronously.
 
 ```python
@@ -64,7 +72,10 @@ def handle_webhook(request):  # framework-agnostic sketch
     payload = parse_webhook_request(request.body)  # raises InvalidWebhookPayload
     if is_test_mode(request.query_string):
         return 200                                 # validation ping
-    queue_for_import(payload.uuids, force=payload.force_import)  # idempotent on uuid
+    for d in payload.deliveries:  # empty for older bridges
+        if already_seen(d.delivery_id):
+            continue  # repeated delivery
+        queue_for_import(d.uuid, force=payload.force_import, delivery_id=d.delivery_id)
     return 200
 ```
 

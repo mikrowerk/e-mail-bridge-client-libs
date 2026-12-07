@@ -41,6 +41,7 @@ from .models import (
     TenantMasterData,
 )
 from .webhook import (
+    Delivery,
     WebhookPayload,
     is_test_mode,
     parse_webhook_payload,
@@ -48,7 +49,7 @@ from .webhook import (
     verify_bearer_token,
 )
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 
 #: API spec version this release was verified against (spec/business-document-api.yaml).
 SPEC_VERSION = "0.20.0"
@@ -73,6 +74,7 @@ __all__ = [
     "ClientConfig",
     "ConnectedSystem",
     "ConnectedSystemStatus",
+    "Delivery",
     "ForbiddenError",
     "IngestionClient",
     "IngestionClientError",
