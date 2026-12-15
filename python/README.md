@@ -41,6 +41,11 @@ fetch the parsed e-mail and its attachments, report the import outcome.
   is at-least-once; a repeated delivery keeps its `delivery_id`, so a receiver
   that remembers delivery IDs can skip repeats. A reprocess in the bridge
   sends a new `delivery_id`. Older bridges send no `deliveries` (empty list).
+- Since bridge TOM-267 (client 0.10.1, no API change) a **reprocess replaces
+  all parsed documents** of a message once the new run is processed: their
+  IDs change and an earlier `ParsedDocument.id` answers 404. Do not store
+  parsed document IDs across a reprocess; list the documents of the message
+  again (`client.list_parsed_documents(uuid)`) instead.
 
 ## Install
 
