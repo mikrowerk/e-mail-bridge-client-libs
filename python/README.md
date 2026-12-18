@@ -46,6 +46,13 @@ fetch the parsed e-mail and its attachments, report the import outcome.
   IDs change and an earlier `ParsedDocument.id` answers 404. Do not store
   parsed document IDs across a reprocess; list the documents of the message
   again (`client.list_parsed_documents(uuid)`) instead.
+- Since bridge TOM-268 (API 0.25.0, client 0.10.2, no change in the client)
+  every mailbox has **owners**. Only an owner changes the settings of a
+  mailbox, starts polling and grants access to its messages, in the web
+  client. `POST /users/{userId}/roles` is gone; a service account with
+  `tenant_admin` creates a mailbox paused and changes only `credential_id`
+  and `active: false` on an existing one (`403` otherwise). This client never
+  called these routes.
 
 ## Install
 
