@@ -53,6 +53,11 @@ fetch the parsed e-mail and its attachments, report the import outcome.
   `tenant_admin` creates a mailbox paused and changes only `credential_id`
   and `active: false` on an existing one (`403` otherwise). This client never
   called these routes.
+- Since bridge TOM-268 stage 2b (API 0.26.0, client 0.10.3, no change in the
+  client) a mailbox credential belongs to the tenant or to exactly one
+  mailbox: `mailbox_id` on `POST /tenants/{tenantId}/mailbox-credentials` and
+  in its answers. Assigning the credential of another mailbox is answered
+  with `409`. This client never called these routes.
 
 ## Install
 
