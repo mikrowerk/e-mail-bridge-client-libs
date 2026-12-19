@@ -66,6 +66,13 @@ fetch the parsed e-mail and its attachments, report the import outcome.
   `mailbox_id`. A mailbox takes only a credential made for its type (`409`),
   and a credential a mailbox uses cannot be deleted (`409`). This client never
   called these routes.
+- Since bridge TOM-267 step 3 (API 0.29.0, client 0.10.5, no change in the
+  client) an IMAP mailbox connects with two credentials: an `imap` credential
+  without `mailbox_id` is a mail provider and holds the server only (`host`,
+  `port`, `ssl`, `tls`); one with `mailbox_id` is the login of that mailbox
+  (`username`, `password`). A field of the other part is answered with `422`
+  (`IMAP_FIELD_OF_OTHER_PART`), and the `credential_id` of an IMAP mailbox
+  names the mail provider. This client never called these routes.
 
 ## Install
 

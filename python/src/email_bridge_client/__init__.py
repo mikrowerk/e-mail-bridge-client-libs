@@ -49,7 +49,7 @@ from .webhook import (
     verify_bearer_token,
 )
 
-__version__ = "0.10.4"
+__version__ = "0.10.5"
 
 #: API spec version this release was verified against (spec/business-document-api.yaml).
 SPEC_VERSION = "0.20.0"
