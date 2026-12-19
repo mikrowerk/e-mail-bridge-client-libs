@@ -58,6 +58,14 @@ fetch the parsed e-mail and its attachments, report the import outcome.
   mailbox: `mailbox_id` on `POST /tenants/{tenantId}/mailbox-credentials` and
   in its answers. Assigning the credential of another mailbox is answered
   with `409`. This client never called these routes.
+- Since bridge TOM-267 (API 0.27.0, client 0.10.4, no change in the client) a
+  mailbox credential of the tenant is a mail provider: its `name` is required
+  and unique within the tenant (`409` for a taken one). Only an IMAP mailbox
+  has a credential of its own: `mailbox_id` with the type `outlook` or `gmail`
+  is answered with `422`, and so is a new `imap` credential without
+  `mailbox_id`. A mailbox takes only a credential made for its type (`409`),
+  and a credential a mailbox uses cannot be deleted (`409`). This client never
+  called these routes.
 
 ## Install
 
