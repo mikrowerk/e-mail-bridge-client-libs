@@ -34,6 +34,7 @@ from .models import (
     ClientConfig,
     ConnectedSystem,
     ConnectedSystemStatus,
+    MailboxVerification,
     MessageDetail,
     MessageSummary,
     ParsedDocument,
@@ -43,6 +44,10 @@ from .models import (
 
 #: Default per-request timeout in seconds (connect and read).
 DEFAULT_TIMEOUT = 10.0
+
+#: Default timeout of :meth:`IngestionClient.verify_mailbox` in seconds. The
+#: bridge connects to the mail server before it answers.
+VERIFY_TIMEOUT = 60.0
 
 
 @dataclass(frozen=True)
@@ -326,6 +331,27 @@ class IngestionClient:
         items = self._get_json("/tenants/self")
         return [TenantMasterData.from_dict(x) for x in items]
 
+    # ── mailboxes ─────────────────────────────────────────────────────────
+
+    def verify_mailbox(
+        self, tenant_id: str, mailbox_id: str, *, timeout: float = VERIFY_TIMEOUT
+    ) -> MailboxVerification:
+        """``POST /tenants/{tenantId}/mailboxes/{mailboxId}/verify`` — test the
+        connection of a mailbox and store the result.
+
+        Requires role ``tenant_admin`` and spec 0.30.0+ on the server. Call it
+        after every change of a mailbox (credential, address, folders) or of a
+        credential it uses: such a change stops the mailbox until a test
+        succeeded. A failed test is no exception; check ``accessible``. Not
+        retried automatically.
+        """
+        resp = self._request(
+            "POST",
+            f"/tenants/{_seg(tenant_id)}/mailboxes/{_seg(mailbox_id)}/verify",
+            timeout=timeout,
+        )
+        return MailboxVerification.from_dict(resp.json())
+
     # ── connected systems ─────────────────────────────────────────────────
 
     def list_connected_systems(self, tenant_id: str) -> list[ConnectedSystem]:
@@ -426,10 +452,9 @@ class IngestionClient:
     def _request(self, method: str, path: str, **kwargs: Any) -> requests.Response:
         url = self._base_url + path
         headers = {"Authorization": f"Bearer {self._token}"}
+        kwargs.setdefault("timeout", self._timeout)
         try:
-            resp = self._session.request(
-                method, url, headers=headers, timeout=self._timeout, **kwargs
-            )
+            resp = self._session.request(method, url, headers=headers, **kwargs)
         except requests.RequestException as exc:
             raise TransportError(f"{method} {path}: {exc}") from exc
         if not resp.ok:

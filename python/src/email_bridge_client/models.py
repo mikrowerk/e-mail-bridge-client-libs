@@ -806,6 +806,48 @@ class ConnectedSystemStatus:
 
 
 @dataclass(frozen=True, slots=True)
+class MailboxWarning:
+    """Something a usable mailbox lacks (spec 0.30.0: MailboxVerifyWarning).
+
+    ``code`` is stable, ``message`` is text for people.
+    """
+
+    code: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class MailboxVerification:
+    """Outcome of a mailbox test (spec 0.30.0: MailboxVerifyResponse).
+
+    ``accessible`` tells whether the bridge fetches the mailbox. ``status`` is
+    ``"ok"``, ``"warning"`` or ``"failed"``. For a failed test ``reason`` says
+    why and ``failure`` is its kind: ``"credential_invalid"``,
+    ``"login_rejected"``, ``"access_denied"`` or ``"unreachable"``. All but
+    ``credential_invalid`` are tested again by the bridge itself.
+    """
+
+    accessible: bool
+    status: str
+    reason: str | None = None
+    failure: str | None = None
+    warnings: tuple[MailboxWarning, ...] = ()
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> MailboxVerification:
+        return cls(
+            accessible=d["accessible"],
+            status=d["status"],
+            reason=d.get("reason"),
+            failure=d.get("failure"),
+            warnings=tuple(
+                MailboxWarning(code=w["code"], message=w["message"])
+                for w in d.get("warnings") or ()
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class TenantAddress:
     """Global address record of a tenant (spec 0.16.0: AddressResponse).
 

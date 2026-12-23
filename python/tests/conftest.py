@@ -150,6 +150,27 @@ def parsed_document_payload(business_doc_data: dict) -> dict:
     }
 
 
+@pytest.fixture(scope="session")
+def mailbox_failed_payload() -> dict:
+    return {
+        "accessible": False,
+        "status": "failed",
+        "reason": "client secret expired",
+        "failure": "credential_invalid",
+    }
+
+
+@pytest.fixture(scope="session")
+def mailbox_warning_payload() -> dict:
+    return {
+        "accessible": True,
+        "status": "warning",
+        "warnings": [
+            {"code": "imap_move_unsupported", "message": "The server does not support MOVE."}
+        ],
+    }
+
+
 EXTERNAL_UUID = "b7f0d1c2-4a5e-7f60-8123-456789abcdef"
 
 

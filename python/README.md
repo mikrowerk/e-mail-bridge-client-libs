@@ -73,6 +73,11 @@ fetch the parsed e-mail and its attachments, report the import outcome.
   (`username`, `password`). A field of the other part is answered with `422`
   (`IMAP_FIELD_OF_OTHER_PART`), and the `credential_id` of an IMAP mailbox
   names the mail provider. This client never called these routes.
+- Since bridge TOM-280 (API 0.30.0, client 0.11.0) a mailbox has a
+  **verification status**. A change of a mailbox (credential, address,
+  folders) or of a credential it uses stops the mailbox until a test
+  succeeded: call `client.verify_mailbox(tenant_id, mailbox_id)` afterwards,
+  see below. Older bridges went on fetching.
 
 ## Install
 
@@ -190,6 +195,19 @@ cs = client.create_connected_system(
 systems = client.list_connected_systems(tenant_id)
 client.update_connected_system(tenant_id, cs.id, name="Odoo", base_web_url=cs.base_web_url)
 client.delete_connected_system(tenant_id, cs.id)
+```
+
+### Testing a mailbox (tenant admin)
+
+After a change of a mailbox or its credential the bridge fetches the mailbox
+only once a test succeeded (spec 0.30.0+, role `tenant_admin`):
+
+```python
+result = client.verify_mailbox(tenant_id, mailbox_id)   # waits up to 60 s
+if not result.accessible:
+    print(result.failure, result.reason)   # e.g. "credential_invalid", ...
+for warning in result.warnings:
+    print(warning.code, warning.message)
 ```
 
 ### Discovering the OAuth client configuration

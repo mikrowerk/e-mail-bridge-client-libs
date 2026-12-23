@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import BASE_URL, MESSAGE_ID, TENANT_ID
+from conftest import BASE_URL, MAILBOX_ID, MESSAGE_ID, TENANT_ID
 from openapi_core import OpenAPI
 from openapi_core.testing import MockRequest, MockResponse
 
@@ -198,6 +198,19 @@ class TestResponseContracts:
         )
         openapi.validate_request(request)
         openapi.validate_response(request, MockResponse(data=b"", status_code=204))
+
+    def test_mailbox_verify(
+        self, openapi: OpenAPI, mailbox_failed_payload: dict, mailbox_warning_payload: dict
+    ):
+        request = MockRequest(
+            host_url=HOST_URL,
+            method="POST",
+            path=f"{PREFIX}/tenants/{TENANT_ID}/mailboxes/{MAILBOX_ID}/verify",
+            headers={"Authorization": "Bearer test-token"},
+        )
+        openapi.validate_request(request)
+        for payload in (mailbox_failed_payload, mailbox_warning_payload):
+            openapi.validate_response(request, _json_response(payload))
 
     def test_error_body(self, openapi: OpenAPI, error_payload: dict):
         openapi.validate_response(
