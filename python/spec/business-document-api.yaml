@@ -6,15 +6,92 @@ info:
     Provides management of tenants, mailboxes, and ingested messages.
 
     ## Roles
-    - `global_tenant_admin` — full access including tenant management
-    - `tenant_admin` — mailbox management within own tenant
+    - `tenant_admin` — management of the own tenant's mailboxes, actions and
+      connected systems, and revocation of mailbox access for its accounts
+
+    ## Mailbox owners (since 0.25.0)
+    Every mailbox has owners, named by the `tenant_admin` in the web client.
+    Only an owner changes the settings of a mailbox (name, folders, poll
+    interval, period, limits), starts polling and grants access to its
+    messages. Owners are human accounts, and this API admits service accounts
+    only. A service account with `tenant_admin` therefore creates a mailbox
+    paused, and on an existing mailbox changes `credential_id` and pauses
+    polling (`active: false`); any other change is answered with `403`.
+    Mailbox access is no longer granted through this API.
     - `tenant_user` — message access within own tenant
 
+    ## Credentials of one mailbox (since 0.26.0)
+    A mailbox credential belongs to the tenant and can be assigned to any of
+    its mailboxes, or to exactly one mailbox: then its `mailbox_id` is set.
+    A mailbox has at most one of its own. Since 0.29.0 that is the login of
+    an IMAP mailbox, see below.
+
+    ## Mail providers (since 0.27.0)
+    A credential of the tenant is a mail provider: the web client lists it on
+    the page "Mail providers", and Outlook and Gmail mailboxes use one.
+    - Its `name` is required and unique within the tenant, whatever its case:
+      a taken name is answered with `409` (`NAME_TAKEN`).
+    - Only an IMAP mailbox has a credential of its own: `mailbox_id` together
+      with the type `outlook` or `gmail` is answered with `422`.
+    - A mailbox takes only a credential made for its type: another one is
+      answered with `409` (`CREDENTIAL_TYPE_MISMATCH`).
+    - A credential a mailbox uses cannot be deleted: `409`.
+
+    ## IMAP: server and login apart (since 0.29.0)
+    An IMAP mailbox connects with two credentials:
+    - the **mail provider**, an `imap` credential without `mailbox_id`. It
+      holds the server only: `host`, `port`, `ssl`, `tls`. The `credential_id`
+      of an IMAP mailbox names it, as for Outlook and Gmail.
+    - the **login**, an `imap` credential with `mailbox_id`. It holds
+      `username` and `password` only and belongs to that mailbox. It is not
+      assigned through `credential_id`: a `credential_id` that names a login
+      is answered with `409`.
+
+    A field of the other part is answered with `422`
+    (`IMAP_FIELD_OF_OTHER_PART`). A mailbox without a mail provider or
+    without a login is not fetched, and its connection test says why. The
+    login stays when the mailbox is given another mail provider; it is
+    deleted when the mailbox changes to another type. Credentials stored
+    before 0.29.0 are split by `--migrate-up`.
+
+    **Breaking for IMAP:** before 0.29.0 one `imap` credential held server
+    and login together and `credential_id` could name the credential of the
+    mailbox itself.
+
+    ## Verification status of a mailbox (since 0.30.0)
+    `verify_status` tells whether a mailbox is fetched. Only `ok` and
+    `warning` are, and `is_accessible` is true for these two.
+
+    **Clients that change a mailbox or a credential must verify afterwards.**
+    These changes make a tested mailbox `stale`, and it is no longer fetched
+    until `POST .../mailboxes/{mailboxId}/verify` succeeds:
+    - its `credential_id`, `email_address`, `folders_to_scan` or type
+    - the values of its own login, or creating or deleting that login
+    - the values of its mail provider: this affects every mailbox using it.
+      Renaming a mail provider affects none.
+
+    A mailbox also stops with `failed` when the mail provider permanently
+    refuses access while it is fetched. Failed mailboxes are tested again
+    automatically at `next_verify_at` and restart when the test passes. With
+    `verify_failure: credential_invalid` no automatic test is planned: the
+    mailbox needs a new credential. A temporary failure, such as an
+    unreachable server, does not stop fetching.
+
     ## Credential fields
-    Fields marked `writeOnly` (tenant `attachment_store_secrets`; mailbox
-    credential `credentials`; action `auth_credentials`) are accepted on
-    write but never returned in any response.
-  version: 0.20.0
+    Fields marked `writeOnly` (mailbox credential `credentials`; action
+    `auth_credentials`) are accepted on write but never returned in any
+    response.
+
+    ## Attachment storage (since 0.28.0)
+    Attachments are stored in one place for the whole stage: a directory
+    (`local`) or S3 with one bucket per tenant (`s3`). A tenant's
+    `attachment_store_type` therefore names the backend of the stage, and
+    `gcs` and `azure` are gone. The tenant has no storage secrets.
+
+    Purging a message or a mailbox removes the stored content of the
+    attachments as well, within a few minutes. Purging a mailbox removes its
+    messages, as documented; before 0.28.0 they stayed in the database.
+  version: 0.30.0
 
 servers:
   - url: localhost:8080/api/v1
@@ -25,9 +102,9 @@ security:
 
 tags:
   - name: Tenants
-    description: Tenant management — requires role `global_tenant_admin`
+    description: Read access to the caller's own tenant — requires role `tenant_admin`. Tenants are not managed through this API.
   - name: Mailboxes
-    description: Mailbox management — requires role `tenant_admin` or `global_tenant_admin`
+    description: Mailbox management — requires role `tenant_admin`. The settings of an existing mailbox belong to its owners, see "Mailbox owners".
   - name: Messages
     description: Message access — requires role `tenant_user`
   - name: ConnectedSystemStatus
@@ -36,25 +113,23 @@ tags:
       systems — one current entry per (message, connected system); requires
       role `mailbox_user`. See .features/.specs/connected_systems_refactoring.md.
   - name: Addresses
-    description: Tenant address management — requires role `tenant_admin` or `global_tenant_admin`
+    description: Tenant address management — requires role `tenant_admin`
   - name: MailboxCredentials
-    description: Mailbox credentials (IMAP, Outlook, Gmail) — requires role `tenant_admin` or `global_tenant_admin`
+    description: Mailbox credentials (IMAP, Outlook, Gmail) — requires role `tenant_admin`
   - name: Actions
-    description: Postprocessing actions (e.g. webhook notifications) and their mailbox links — requires role `tenant_admin` or `global_tenant_admin`
+    description: Postprocessing actions (e.g. webhook notifications) and their mailbox links — requires role `tenant_admin`
   - name: ConnectedSystems
     description: |
       Per-tenant registry of connected external systems (webhook consumers
       that report backlinks). Normalizes each system's base web URL —
-      requires role `tenant_admin` or `global_tenant_admin`. See
+      requires role `tenant_admin`. See
       .features/.specs/connected_systems_managment.md.
   - name: Users
-    description: Human user management — requires role `global_tenant_admin`
+    description: Read access to the human accounts of the own tenant — requires role `tenant_admin`. Accounts are created at their first login; access is granted outside this service.
   - name: ServiceAccounts
-    description: Service account management — requires role `global_tenant_admin`
+    description: Read access to the service accounts of the own tenant — requires role `tenant_admin`. Accounts are created at their first API call; keys are managed outside this service.
   - name: Roles
-    description: Role grant/revoke for users and service accounts — requires role `global_tenant_admin` or `tenant_admin`
-  - name: IdentityProviders
-    description: Tenant-level federated identity provider management — requires role `global_tenant_admin`
+    description: Revocation of mailbox access for users and service accounts of the own tenant — requires role `tenant_admin`. Access is granted by the owner of a mailbox in the web client.
   - name: Discovery
     description: Public, unauthenticated client-configuration discovery — no secrets exposed
 
@@ -91,67 +166,6 @@ paths:
 
   # ── Tenants ─────────────────────────────────────────────────────────────────
 
-  /tenants:
-    post:
-      tags: [Tenants]
-      operationId: createTenant
-      summary: Create a tenant
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TenantCreate'
-      responses:
-        '201':
-          description: Tenant created
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TenantResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    get:
-      tags: [Tenants]
-      operationId: listTenants
-      summary: List tenants
-      parameters:
-        - $ref: '#/components/parameters/PageParam'
-        - $ref: '#/components/parameters/PageSizeParam'
-        - name: active
-          in: query
-          schema:
-            type: boolean
-          description: Filter by active status
-        - name: include_deleted
-          in: query
-          schema:
-            type: boolean
-            default: false
-          description: When true, include soft-deleted tenants
-      responses:
-        '200':
-          description: Paginated list of tenants
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PagedTenantResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
   /tenants/self:
     get:
       tags: [Tenants]
@@ -161,9 +175,7 @@ paths:
         Returns master data for every tenant the calling identity is bound to
         — currently always exactly one element, the caller's home tenant; the
         list form is future-proofing for multi-tenant grants. Accessible to
-        tenant-bound roles (`mailbox_user`, `tenant_admin`) and
-        `global_tenant_admin` (which receives its home tenant, the bootstrap
-        tenant). Contains no operational data (token limits, attachment
+        the tenant-bound roles `mailbox_user` and `tenant_admin`. Contains no operational data (token limits, attachment
         store, service window). Returns an empty list when the home tenant is
         soft-deleted or the tenant claim cannot be resolved.
       responses:
@@ -189,7 +201,8 @@ paths:
     get:
       tags: [Tenants]
       operationId: getTenant
-      summary: Get tenant by ID
+      summary: Get the caller's own tenant by ID
+      description: Requires role `tenant_admin` of this tenant.
       responses:
         '200':
           description: Tenant found
@@ -206,91 +219,6 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-    put:
-      tags: [Tenants]
-      operationId: updateTenant
-      summary: Update tenant
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TenantUpdate'
-      responses:
-        '200':
-          description: Tenant updated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TenantResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    delete:
-      tags: [Tenants]
-      operationId: deleteTenant
-      summary: Soft-delete a tenant
-      description: |
-        Sets `deleted_at` on the tenant record. Data is retained.
-        Use `DELETE /tenants/{tenantId}/purge` for permanent removal.
-        Returns 409 if the tenant is already soft-deleted.
-      responses:
-        '204':
-          description: Tenant soft-deleted
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          description: Tenant is already soft-deleted
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /tenants/{tenantId}/purge:
-    parameters:
-      - $ref: '#/components/parameters/TenantIdParam'
-
-    delete:
-      tags: [Tenants]
-      operationId: purgeTenant
-      summary: Permanently purge a soft-deleted tenant
-      description: |
-        Irreversibly removes the tenant and all associated mailboxes and messages.
-        The tenant must be soft-deleted first; returns 409 otherwise.
-      responses:
-        '204':
-          description: Tenant permanently deleted
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          description: Tenant has not been soft-deleted yet; call DELETE first
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  # ── Mailboxes ────────────────────────────────────────────────────────────────
-
   /tenants/{tenantId}/mailboxes:
     parameters:
       - $ref: '#/components/parameters/TenantIdParam'
@@ -299,6 +227,9 @@ paths:
       tags: [Mailboxes]
       operationId: createMailbox
       summary: Create a mailbox
+      description: |
+        The mailbox is created paused: only an owner of the mailbox starts
+        polling. A request with `active: true` is answered with `403`.
       requestBody:
         required: true
         content:
@@ -393,6 +324,18 @@ paths:
       tags: [Mailboxes]
       operationId: updateMailbox
       summary: Update mailbox
+      description: |
+        A `tenant_admin` changes `credential_id` and pauses polling
+        (`active: false`). Every other field belongs to the owners of the
+        mailbox: a request that changes one of them, or starts polling, is
+        answered with `403`; the message names the field. A field sent with
+        its stored value changes nothing and is accepted.
+
+        `credential_id` names a mail provider of the tenant made for the type
+        of the mailbox. One that belongs to a mailbox, its login, is answered
+        with `409`. Since 0.29.0 the login of an IMAP mailbox stays when its
+        `credential_id` changes; it is deleted when the mailbox changes to
+        another type.
       requestBody:
         required: true
         content:
@@ -414,6 +357,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -485,9 +430,11 @@ paths:
       description: |
         Makes a lightweight request to the mailbox to verify that the
         configuration (credentials, address, tenant) is correct and that
-        the mailbox is reachable. Sets `is_accessible` on the mailbox record
-        based on the result. Returns 200 in both cases; inspect `accessible`
-        in the response body to determine success.
+        the mailbox is reachable. Sets `verify_status` and `is_accessible` on
+        the mailbox record based on the result. Returns 200 in both cases;
+        inspect `accessible` in the response body to determine success.
+        Needed after every change that makes a mailbox `stale`, see
+        "Verification status of a mailbox" above.
       responses:
         '200':
           description: Verification result (accessible or not)
@@ -657,15 +604,16 @@ paths:
       summary: Re-run pipeline for a single message
       description: |
         Resets a terminal message (processed or invalid) to stored status and
-        re-runs classification and parsing synchronously. Returns the updated
-        Message object on success.
+        returns at once; a worker re-runs classification, parsing and output
+        in the background. The response body is the Message in status
+        `stored`; poll the message to follow its status.
         Returns 409 if the message is in a transient status (in-flight); the
         response body contains the current message state.
       security:
         - BearerAuth: []
       responses:
-        '200':
-          description: Reprocessing complete; body is the updated Message.
+        '202':
+          description: Reprocessing accepted; body is the Message in status `stored`, processed in the background.
           content:
             application/json:
               schema:
@@ -790,7 +738,10 @@ paths:
       tags: [Messages]
       operationId: listMessageParsedDocuments
       summary: List parsed documents for a message
-      description: Returns all parsed document records for the given message.
+      description: >-
+        Returns all parsed document records for the given message.
+        A reprocess replaces all parsed documents of the message once the new run is
+        processed; their IDs change and earlier IDs answer 404.
       responses:
         '200':
           description: List of parsed documents
@@ -826,6 +777,9 @@ paths:
       tags: [Messages]
       operationId: getMessageParsedDocument
       summary: Get a parsed document by ID
+      description: >-
+        A reprocess replaces all parsed documents of the message once the new run is
+        processed; their IDs change and earlier IDs answer 404.
       responses:
         '200':
           description: Parsed document record
@@ -1099,15 +1053,16 @@ paths:
       summary: Re-run pipeline for a single message (simplified path)
       description: |
         Resets a terminal message (processed or invalid) to stored status and
-        re-runs classification and parsing synchronously. Returns the updated
-        Message object on success.
+        returns at once; a worker re-runs classification, parsing and output
+        in the background. The response body is the Message in status
+        `stored`; poll the message to follow its status.
         Returns 409 if the message is in a transient status (in-flight); the
         response body contains the current message state.
       security:
         - BearerAuth: []
       responses:
-        '200':
-          description: Reprocessing complete; body is the updated Message.
+        '202':
+          description: Reprocessing accepted; body is the Message in status `stored`, processed in the background.
           content:
             application/json:
               schema:
@@ -1230,7 +1185,8 @@ paths:
         Returns the original attachment binary as stored at ingest time.
         Content-Type is the attachment's stored MIME type
         (application/octet-stream when unknown). Returns 404 when the
-        attachment has no stored content.
+        attachment has no stored content, and 503 while the attachment
+        storage cannot be reached; a later attempt may succeed.
       responses:
         '200':
           description: Raw attachment bytes
@@ -1252,6 +1208,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
 
   /messages/{messageId}/parsed-documents:
     parameters:
@@ -1261,7 +1219,10 @@ paths:
       tags: [Messages]
       operationId: listMessageParsedDocumentsSimplified
       summary: List parsed documents for a message (simplified path)
-      description: Returns all parsed document records for the given message.
+      description: >-
+        Returns all parsed document records for the given message.
+        A reprocess replaces all parsed documents of the message once the new run is
+        processed; their IDs change and earlier IDs answer 404.
       responses:
         '200':
           description: List of parsed documents
@@ -1295,6 +1256,9 @@ paths:
       tags: [Messages]
       operationId: getMessageParsedDocumentSimplified
       summary: Get a parsed document by ID (simplified path)
+      description: >-
+        A reprocess replaces all parsed documents of the message once the new run is
+        processed; their IDs change and earlier IDs answer 404.
       responses:
         '200':
           description: Parsed document record
@@ -1621,6 +1585,20 @@ paths:
         Validates that the provided credentials are structurally correct for
         the given type before storing. The `credentials` object is encrypted
         at rest and never returned in any response.
+
+        With `mailbox_id` the credential belongs to that mailbox alone: it is
+        the login of an IMAP mailbox. `404` if the tenant has no such mailbox,
+        `409` if the mailbox already has a credential of its own.
+
+        Since 0.27.0: without `mailbox_id` the credential is a mail provider
+        of the tenant; `name` is required and unique within the tenant (`409`
+        for a taken one). `422` for `mailbox_id` with the type `outlook` or
+        `gmail`.
+
+        Since 0.29.0: an `imap` credential without `mailbox_id` holds the
+        server (`host`, `port`, `ssl`, `tls`), one with `mailbox_id` the login
+        (`username`, `password`). A field of the other part is answered with
+        `422` (`IMAP_FIELD_OF_OTHER_PART`).
       security:
         - BearerAuth: []
       requestBody:
@@ -1642,8 +1620,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -1704,6 +1686,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
     delete:
@@ -1825,7 +1809,10 @@ paths:
         All fields are optional; only provided fields are changed. Omitting
         `auth_method` entirely preserves the existing credentials; sending
         `auth_method: ""` clears them; sending any other `auth_method` value
-        together with `auth_credentials` replaces them.
+        together with `auth_credentials` replaces them. Setting a
+        `connected_system_id` whose system already serves one of the
+        action's mailboxes through another action is 409
+        CONNECTED_SYSTEM_CONFLICT.
       security:
         - BearerAuth: []
       requestBody:
@@ -1849,6 +1836,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
     delete:
@@ -1954,7 +1943,9 @@ paths:
       summary: Link a mailbox to an action
       description: |
         Idempotent: linking an already-linked mailbox is a no-op. The
-        mailbox must belong to the same tenant as the action.
+        mailbox must belong to the same tenant as the action. Per mailbox at
+        most one action of a connected system: linking a second one is 409
+        CONNECTED_SYSTEM_CONFLICT.
       security:
         - BearerAuth: []
       requestBody:
@@ -1974,6 +1965,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2187,34 +2180,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
-    post:
-      tags: [Users]
-      operationId: createTenantUser
-      summary: Create a human user
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UserCreate'
-      responses:
-        '201':
-          description: User created
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UserResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
   /tenants/{tenantId}/users/{userId}:
     parameters:
       - $ref: '#/components/parameters/TenantIdParam'
@@ -2242,66 +2207,9 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
-    put:
-      tags: [Users]
-      operationId: updateTenantUser
-      summary: Update a human user
-      description: |
-        All fields are optional; only provided fields are changed.
-        Setting `active` to false deactivates the user in Zitadel, revokes its
-        `email-bridge` login-gate grant, and marks it inactive locally — this
-        is the only supported way to remove a human user (no hard delete).
-        Setting `active` back to true reverses all three.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UserUpdate'
-      responses:
-        '200':
-          description: User updated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UserResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  # ── Roles ────────────────────────────────────────────────────────────────────
-
   /users/{userId}/roles:
     parameters:
       - $ref: '#/components/parameters/UserIdParam'
-    post:
-      tags: [Roles]
-      operationId: assignUserRole
-      summary: Grant a role to a user or service account
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RoleGrant'
-      responses:
-        '204':
-          description: Role granted
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalError'
     delete:
       tags: [Roles]
       operationId: revokeUserRole
@@ -2349,34 +2257,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
-    post:
-      tags: [ServiceAccounts]
-      operationId: createServiceAccount
-      summary: Create a service account
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ServiceAccountCreate'
-      responses:
-        '201':
-          description: Service account created
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ServiceAccountCreateResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
   /tenants/{tenantId}/service-accounts/{userId}:
     parameters:
       - $ref: '#/components/parameters/TenantIdParam'
@@ -2400,217 +2280,6 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
-    put:
-      tags: [ServiceAccounts]
-      operationId: updateServiceAccount
-      summary: Update a service account
-      description: All fields are optional; only provided fields are changed.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ServiceAccountUpdate'
-      responses:
-        '200':
-          description: Service account updated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ServiceAccountResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-    delete:
-      tags: [ServiceAccounts]
-      operationId: deleteServiceAccount
-      summary: Delete a service account
-      description: |
-        Hard delete — unlike a human user, a service account has no
-        deactivate-only mode. Removes the Zitadel machine user and its local
-        row.
-      responses:
-        '204':
-          description: Deleted
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /tenants/{tenantId}/service-accounts/{userId}/keys:
-    parameters:
-      - $ref: '#/components/parameters/TenantIdParam'
-      - $ref: '#/components/parameters/UserIdParam'
-    post:
-      tags: [ServiceAccounts]
-      operationId: createServiceAccountKey
-      summary: Mint a new JWT-profile key for a service account
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ServiceAccountKeyCreate'
-      responses:
-        '201':
-          description: Key created
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ServiceAccountKeyResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /tenants/{tenantId}/service-accounts/{userId}/keys/{keyId}:
-    parameters:
-      - $ref: '#/components/parameters/TenantIdParam'
-      - $ref: '#/components/parameters/UserIdParam'
-      - $ref: '#/components/parameters/KeyIdParam'
-    delete:
-      tags: [ServiceAccounts]
-      operationId: deleteServiceAccountKey
-      summary: Revoke a service account's machine key
-      responses:
-        '204':
-          description: Deleted
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /tenants/{tenantId}/service-accounts/{userId}/pats:
-    parameters:
-      - $ref: '#/components/parameters/TenantIdParam'
-      - $ref: '#/components/parameters/UserIdParam'
-    get:
-      tags: [ServiceAccounts]
-      operationId: listServiceAccountPats
-      summary: List a service account's personal access tokens
-      responses:
-        '200':
-          description: List of personal access tokens
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PagedPersonalAccessTokenResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalError'
-    post:
-      tags: [ServiceAccounts]
-      operationId: createServiceAccountPat
-      summary: Issue a new personal access token for a service account
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PersonalAccessTokenCreate'
-      responses:
-        '201':
-          description: Personal access token created
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PersonalAccessTokenCreateResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /tenants/{tenantId}/service-accounts/{userId}/pats/{tokenId}:
-    parameters:
-      - $ref: '#/components/parameters/TenantIdParam'
-      - $ref: '#/components/parameters/UserIdParam'
-      - $ref: '#/components/parameters/TokenIdParam'
-    delete:
-      tags: [ServiceAccounts]
-      operationId: deleteServiceAccountPat
-      summary: Revoke a service account's personal access token
-      responses:
-        '204':
-          description: Deleted
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  # ── IdentityProviders ────────────────────────────────────────────────────────
-
-  /tenants/{tenantId}/idp-providers:
-    parameters:
-      - $ref: '#/components/parameters/TenantIdParam'
-    get:
-      tags: [IdentityProviders]
-      operationId: listIdpProviders
-      summary: List a tenant's federated identity providers
-      responses:
-        '200':
-          description: List of identity providers
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PagedIdpProviderResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalError'
-    post:
-      tags: [IdentityProviders]
-      operationId: createIdpProvider
-      summary: Attach a federated identity provider to a tenant's organisation
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/IdpProviderCreate'
-      responses:
-        '201':
-          description: Identity provider attached
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
 components:
 
   securitySchemes:
@@ -2620,8 +2289,8 @@ components:
       bearerFormat: JWT
       description: |
         JWT issued by the authentication service.
-        The `roles` claim must contain at least one of:
-        `global_tenant_admin`, `tenant_admin`, `tenant_user`.
+        The token must carry the gate role of this service; every other
+        grant is resolved from the service's own data.
 
   # ── Reusable Parameters ──────────────────────────────────────────────────────
   parameters:
@@ -2723,6 +2392,18 @@ components:
             $ref: '#/components/schemas/Error'
     Conflict:
       description: Resource already exists
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    UnprocessableEntity:
+      description: The request is well-formed but breaks a rule of the resource
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    StorageUnavailable:
+      description: Attachment storage temporarily unavailable
       content:
         application/json:
           schema:
@@ -2836,90 +2517,6 @@ components:
 
     # ── Tenant ───────────────────────────────────────────────────────────────────
 
-    TenantCreate:
-      type: object
-      required: [name]
-      properties:
-        name:
-          type: string
-          description: Display name of the tenant
-        active:
-          type: boolean
-          default: true
-          description: Whether the ingestor service is allowed to run for this tenant
-        service_start:
-          type: string
-          format: date-time
-          description: Earliest time the scan service may run for this tenant (RFC 3339)
-        service_end:
-          type: string
-          format: date-time
-          nullable: true
-          description: Service expiry time. Null means the service runs indefinitely.
-        max_tokens_per_period:
-          type: integer
-          format: int64
-          nullable: true
-          description: LLM token usage cap per billing period. Null means unlimited.
-        token_alert_threshold:
-          type: integer
-          format: int64
-          nullable: true
-          description: Alert when cumulative token usage crosses this value. Null means no alert.
-        attachment_store_type:
-          type: string
-          enum: [local, s3, gcs, azure]
-          default: local
-          description: Storage backend for attachments
-        attachment_store_params:
-          type: object
-          additionalProperties:
-            type: string
-          description: Non-secret backend configuration (e.g. bucket name, region, path)
-        attachment_store_secrets:
-          type: object
-          additionalProperties:
-            type: string
-          writeOnly: true
-          description: Secret backend configuration (e.g. access keys). Write-only — never returned.
-
-    TenantUpdate:
-      type: object
-      description: All fields are optional; only provided fields are updated.
-      properties:
-        name:
-          type: string
-        active:
-          type: boolean
-        service_start:
-          type: string
-          format: date-time
-        service_end:
-          type: string
-          format: date-time
-          nullable: true
-        max_tokens_per_period:
-          type: integer
-          format: int64
-          nullable: true
-        token_alert_threshold:
-          type: integer
-          format: int64
-          nullable: true
-        attachment_store_type:
-          type: string
-          enum: [local, s3, gcs, azure]
-        attachment_store_params:
-          type: object
-          additionalProperties:
-            type: string
-        attachment_store_secrets:
-          type: object
-          additionalProperties:
-            type: string
-          writeOnly: true
-          description: Secret backend configuration. Write-only — never returned.
-
     TenantResponse:
       type: object
       required: [id, name, active, created_at, updated_at]
@@ -2950,11 +2547,13 @@ components:
           nullable: true
         attachment_store_type:
           type: string
-          enum: [local, s3, gcs, azure]
+          enum: [local, s3]
+          description: Storage backend of the stage, the same for every tenant.
         attachment_store_params:
           type: object
           additionalProperties:
             type: string
+          description: With `s3` the entry `bucket` names the tenant's bucket. Other entries are not used.
         deleted_at:
           type: string
           format: date-time
@@ -2966,17 +2565,6 @@ components:
         updated_at:
           type: string
           format: date-time
-
-    PagedTenantResponse:
-      type: object
-      required: [items, meta]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/TenantResponse'
-        meta:
-          $ref: '#/components/schemas/PaginationMeta'
 
     TenantMasterDataResponse:
       type: object
@@ -3015,8 +2603,8 @@ components:
           description: Human-readable label for this mailbox
         active:
           type: boolean
-          default: true
-          description: Whether this mailbox is included in polling cycles
+          default: false
+          description: Must be absent or `false`. A mailbox is created paused; an owner of the mailbox starts polling.
         email_address:
           type: string
           format: email
@@ -3063,6 +2651,7 @@ components:
           type: string
         active:
           type: boolean
+          description: A `tenant_admin` can only set `false` (pause polling); an owner of the mailbox starts polling.
         credential_id:
           type: string
           format: uuid
@@ -3089,7 +2678,7 @@ components:
 
     MailboxResponse:
       type: object
-      required: [id, tenant_id, ingestor_type, display_name, active, email_address, created_at, updated_at]
+      required: [id, tenant_id, ingestor_type, display_name, active, email_address, verify_status, created_at, updated_at]
       properties:
         id:
           type: string
@@ -3144,8 +2733,37 @@ components:
           type: boolean
           readOnly: true
           description: |
-            True when the last verify call succeeded; false by default until
-            verified. The scanner skips mailboxes where this is false.
+            True when `verify_status` is `ok` or `warning`; false by default
+            until verified. The scanner skips mailboxes where this is false.
+        verify_status:
+          $ref: '#/components/schemas/MailboxVerifyStatus'
+        verified_at:
+          type: string
+          format: date-time
+          nullable: true
+          readOnly: true
+          description: Time of the last test or failure. Null when never tested or unknown.
+        verify_reason:
+          type: string
+          nullable: true
+          readOnly: true
+          description: Human-readable reason when `verify_status` is `failed`.
+        verify_warnings:
+          type: array
+          readOnly: true
+          description: What a usable mailbox lacks. Absent when there is nothing to report.
+          items:
+            $ref: '#/components/schemas/MailboxVerifyWarning'
+        verify_failure:
+          $ref: '#/components/schemas/MailboxVerifyFailure'
+        next_verify_at:
+          type: string
+          format: date-time
+          nullable: true
+          readOnly: true
+          description: |
+            Time of the next automatic test of a `failed` mailbox. Null when
+            none is planned.
         deleted_at:
           type: string
           format: date-time
@@ -3158,9 +2776,50 @@ components:
           type: string
           format: date-time
 
+    MailboxVerifyStatus:
+      type: string
+      description: |
+        - `never`: not tested yet
+        - `ok`: the test passed
+        - `warning`: usable, see the warnings
+        - `failed`: the test or fetching found a failure
+        - `stale`: the mailbox or its credential changed since the test
+      enum: [never, ok, warning, failed, stale]
+      x-enum-varnames: [MailboxVerifyStatusNever, MailboxVerifyStatusOk, MailboxVerifyStatusWarning, MailboxVerifyStatusFailed, MailboxVerifyStatusStale]
+
+    MailboxVerifyFailure:
+      type: string
+      description: |
+        Kind of failure, present only when the status is `failed`:
+        - `credential_invalid`: wrong, expired or missing credential; not
+          tested again automatically
+        - `login_rejected`: the server rejected the login without saying why;
+          tested daily
+        - `access_denied`: logged in, but a permission is missing; tested
+          hourly on the first day, then daily
+        - `unreachable`: the test failed for a reason that may pass; tested
+          like `access_denied`
+      enum: [credential_invalid, login_rejected, access_denied, unreachable]
+      x-enum-varnames: [MailboxVerifyFailureCredentialInvalid, MailboxVerifyFailureLoginRejected, MailboxVerifyFailureAccessDenied, MailboxVerifyFailureUnreachable]
+
+    MailboxVerifyWarning:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: |
+            Stable identifier. Known codes:
+            `outlook_master_categories_unavailable`,
+            `outlook_permission_missing`, `imap_move_unsupported`,
+            `mailbox_write_forbidden`. More may be added.
+        message:
+          type: string
+          description: Human-readable text.
+
     MailboxVerifyResponse:
       type: object
-      required: [accessible]
+      required: [accessible, status]
       properties:
         accessible:
           type: boolean
@@ -3169,6 +2828,15 @@ components:
           type: string
           nullable: true
           description: Human-readable reason when accessible is false.
+        status:
+          $ref: '#/components/schemas/MailboxVerifyStatus'
+        failure:
+          $ref: '#/components/schemas/MailboxVerifyFailure'
+        warnings:
+          type: array
+          description: What a usable mailbox lacks. Absent when there is nothing to report.
+          items:
+            $ref: '#/components/schemas/MailboxVerifyWarning'
 
     PagedMailboxResponse:
       type: object
@@ -4306,7 +3974,9 @@ components:
       enum: [imap, outlook, gmail]
       description: |
         Identifies the ingestor type for a mailbox credential.
-        - `imap`: credentials JSON contains host, port, ssl, tls, username, password
+        - `imap`: credentials JSON contains host, port, ssl, tls for a mail
+          provider (no `mailbox_id`), and username, password for the login of
+          a mailbox (with `mailbox_id`)
         - `outlook`: credentials JSON contains azure_tenant_id, client_id, client_secret
         - `gmail`: credentials JSON contains service_account_json
 
@@ -4319,12 +3989,20 @@ components:
         name:
           type: string
           description: Human-readable label for this credential set
+        mailbox_id:
+          type: string
+          format: uuid
+          description: |
+            The mailbox the credential belongs to. Omit it for a credential of
+            the tenant, which any of its mailboxes can use. It cannot be
+            changed later.
         credentials:
           type: object
           writeOnly: true
           description: |
             Type-specific credential object — accepted on write, encrypted at rest, never returned.
-            imap: { host, port, ssl, tls, username, password }
+            imap without mailbox_id: { host, port, ssl, tls }
+            imap with mailbox_id: { username, password }
             outlook: { azure_tenant_id, client_id, client_secret }
             gmail: { service_account_json }
 
@@ -4352,6 +4030,10 @@ components:
           $ref: '#/components/schemas/MailboxCredentialType'
         name:
           type: string
+        mailbox_id:
+          type: string
+          format: uuid
+          description: The mailbox the credential belongs to; absent for a credential of the tenant.
         created_at:
           type: string
           format: date-time
@@ -4615,11 +4297,11 @@ components:
 
     Role:
       type: string
-      enum: [email-bridge, global_tenant_admin, tenant_admin, mailbox_user]
+      enum: [mailbox_user]
       description: |
-        System-managed authorization role. `email-bridge` is the mandatory
-        IdP login gate, granted/revoked directly in Zitadel rather than
-        stored locally; every other role is a local grant.
+        Role that can be granted and revoked through this API. Access to the
+        service itself (the gate role in the token) and `tenant_admin` are
+        granted outside this API.
 
     RoleGrant:
       type: object
@@ -4631,52 +4313,14 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: Required for every role — the assignee's own home tenant.
+          description: Required — the assignee's own home tenant.
         mailbox_id:
           type: string
           format: uuid
           nullable: true
-          description: Required only for mailbox_user.
+          description: Required — the mailbox the grant applies to.
 
     # ── Users ────────────────────────────────────────────────────────────────────
-
-    UserCreate:
-      type: object
-      required: [email, given_name, family_name]
-      properties:
-        email:
-          type: string
-          format: email
-        given_name:
-          type: string
-        family_name:
-          type: string
-        grants:
-          type: array
-          items:
-            $ref: '#/components/schemas/RoleGrant'
-          description: Initial role grants beyond the automatic email-bridge grant.
-
-    UserUpdate:
-      type: object
-      description: All fields are optional; only provided fields are changed.
-      properties:
-        given_name:
-          type: string
-        family_name:
-          type: string
-        email:
-          type: string
-          format: email
-        phone:
-          type: string
-          nullable: true
-        active:
-          type: boolean
-          description: |
-            Setting to false deactivates the user (Zitadel + email-bridge
-            revoke + local flag); setting to true reverses it. See
-            /tenants/{tenantId}/users/{userId} PUT.
 
     UserResponse:
       type: object
@@ -4740,65 +4384,6 @@ components:
         JWT-profile key). A bearer-typed account cannot authenticate to this
         app's own API — only jwt-typed accounts can.
 
-    ServiceAccountCreate:
-      type: object
-      required: [name]
-      properties:
-        name:
-          type: string
-        description:
-          type: string
-        grants:
-          type: array
-          items:
-            $ref: '#/components/schemas/RoleGrant'
-          description: Initial role grants beyond the automatic email-bridge grant.
-        public_key_pem:
-          type: string
-          description: |
-            Caller-supplied RSA public key (PEM). Preferred — the private key
-            never transits this app. Omit to have Zitadel generate a keypair.
-        expires_at:
-          type: string
-          format: date-time
-          description: Initial machine key expiration. Omit for the server default.
-
-    ServiceAccountCreateResponse:
-      type: object
-      required: [user_id, key_id]
-      properties:
-        user_id:
-          type: string
-          format: uuid
-        key_id:
-          type: string
-        key:
-          type: string
-          format: byte
-          description: |
-            One-time JWT-profile private-key material, exactly as Zitadel
-            returned it. Empty when public_key_pem was supplied. Never
-            returned again after this call and never persisted server-side.
-
-    ServiceAccountUpdate:
-      type: object
-      description: All fields are optional; only provided fields are changed.
-      properties:
-        name:
-          type: string
-        description:
-          type: string
-        access_token_type:
-          $ref: '#/components/schemas/AccessTokenType'
-        is_tenant_admin:
-          type: boolean
-        mailbox_ids:
-          type: array
-          items:
-            type: string
-            format: uuid
-          description: Full desired set of mailbox_user grants — replaces the existing set.
-
     ServiceAccountResponse:
       type: object
       required: [user_id, tenant_id, name]
@@ -4831,111 +4416,5 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ServiceAccountResponse'
-        meta:
-          $ref: '#/components/schemas/PaginationMeta'
-
-    ServiceAccountKeyCreate:
-      type: object
-      properties:
-        expires_at:
-          type: string
-          format: date-time
-          description: Omit for the server default (10 years).
-
-    ServiceAccountKeyResponse:
-      type: object
-      required: [key_id]
-      properties:
-        key_id:
-          type: string
-        key:
-          type: string
-          format: byte
-          description: One-time private-key material. Never returned again; never persisted server-side.
-
-    PersonalAccessTokenCreate:
-      type: object
-      required: [expires_at]
-      properties:
-        expires_at:
-          type: string
-          format: date-time
-
-    PersonalAccessTokenCreateResponse:
-      type: object
-      required: [token_id, token]
-      properties:
-        token_id:
-          type: string
-        token:
-          type: string
-          description: One-time plain-text credential. Never returned again; never persisted server-side.
-
-    PersonalAccessTokenResponse:
-      type: object
-      required: [id, expires_at, created_at]
-      properties:
-        id:
-          type: string
-        expires_at:
-          type: string
-          format: date-time
-        created_at:
-          type: string
-          format: date-time
-
-    PagedPersonalAccessTokenResponse:
-      type: object
-      required: [items, meta]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/PersonalAccessTokenResponse'
-        meta:
-          $ref: '#/components/schemas/PaginationMeta'
-
-    # ── IdentityProviders ────────────────────────────────────────────────────────
-
-    IdpProviderCreate:
-      type: object
-      required: [name, client_id, client_secret, issuer]
-      properties:
-        name:
-          type: string
-        client_id:
-          type: string
-        client_secret:
-          type: string
-          writeOnly: true
-        issuer:
-          type: string
-        scopes:
-          type: array
-          items:
-            type: string
-        auto_register:
-          type: boolean
-          default: false
-
-    IdpProviderResponse:
-      type: object
-      required: [id, name, is_active]
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-        is_active:
-          type: boolean
-
-    PagedIdpProviderResponse:
-      type: object
-      required: [items, meta]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/IdpProviderResponse'
         meta:
           $ref: '#/components/schemas/PaginationMeta'

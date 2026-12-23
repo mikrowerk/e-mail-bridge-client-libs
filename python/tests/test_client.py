@@ -3,7 +3,15 @@ from __future__ import annotations
 import pytest
 import requests
 import responses
-from conftest import BASE_URL, CONNECTED_SYSTEM_ID, EXTERNAL_UUID, MESSAGE_ID, TENANT_ID, TOKEN
+from conftest import (
+    BASE_URL,
+    CONNECTED_SYSTEM_ID,
+    EXTERNAL_UUID,
+    MAILBOX_ID,
+    MESSAGE_ID,
+    TENANT_ID,
+    TOKEN,
+)
 
 from email_bridge_client import (
     ApiError,
@@ -16,6 +24,7 @@ from email_bridge_client import (
     TransportError,
     fetch_client_config,
 )
+from email_bridge_client.client import VERIFY_TIMEOUT
 
 MSG_URL = f"{BASE_URL}/messages/{MESSAGE_ID}"
 CS_URL = f"{BASE_URL}/tenants/{TENANT_ID}/connected_systems"
@@ -492,3 +501,32 @@ class TestImportedMessageLink:
                 EXTERNAL_UUID,
                 links=[RecordLink(url="https://x/1", kind="mail")],
             )
+
+
+class TestVerifyMailbox:
+    URL = f"{BASE_URL}/tenants/{TENANT_ID}/mailboxes/{MAILBOX_ID}/verify"
+
+    @responses.activate
+    def test_failed(self, client: IngestionClient, mailbox_failed_payload: dict):
+        responses.post(self.URL, json=mailbox_failed_payload)
+        result = client.verify_mailbox(TENANT_ID, MAILBOX_ID)
+        assert not result.accessible
+        assert (result.status, result.failure) == ("failed", "credential_invalid")
+        assert result.reason == "client secret expired"
+        assert result.warnings == ()
+        assert responses.calls[0].request.req_kwargs["timeout"] == VERIFY_TIMEOUT
+
+    @responses.activate
+    def test_warning(self, client: IngestionClient, mailbox_warning_payload: dict):
+        responses.post(self.URL, json=mailbox_warning_payload)
+        result = client.verify_mailbox(TENANT_ID, MAILBOX_ID, timeout=5)
+        assert result.accessible
+        assert result.failure is None
+        assert [w.code for w in result.warnings] == ["imap_move_unsupported"]
+        assert responses.calls[0].request.req_kwargs["timeout"] == 5
+
+    @responses.activate
+    def test_forbidden(self, client: IngestionClient, error_payload: dict):
+        responses.post(self.URL, json=error_payload, status=403)
+        with pytest.raises(ForbiddenError):
+            client.verify_mailbox(TENANT_ID, MAILBOX_ID)

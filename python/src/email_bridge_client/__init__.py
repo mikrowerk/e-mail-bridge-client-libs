@@ -27,6 +27,8 @@ from .models import (
     ClientConfig,
     ConnectedSystem,
     ConnectedSystemStatus,
+    MailboxVerification,
+    MailboxWarning,
     MessageDetail,
     MessageStageResult,
     MessageSummary,
@@ -49,10 +51,10 @@ from .webhook import (
     verify_bearer_token,
 )
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 
 #: API spec version this release was verified against (spec/business-document-api.yaml).
-SPEC_VERSION = "0.20.0"
+SPEC_VERSION = "0.30.0"
 
 __all__ = [
     "DEFAULT_TIMEOUT",
@@ -79,6 +81,8 @@ __all__ = [
     "IngestionClient",
     "IngestionClientError",
     "InvalidWebhookPayload",
+    "MailboxVerification",
+    "MailboxWarning",
     "MessageDetail",
     "MessageStageResult",
     "MessageSummary",

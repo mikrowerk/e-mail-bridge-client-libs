@@ -41,6 +41,43 @@ fetch the parsed e-mail and its attachments, report the import outcome.
   is at-least-once; a repeated delivery keeps its `delivery_id`, so a receiver
   that remembers delivery IDs can skip repeats. A reprocess in the bridge
   sends a new `delivery_id`. Older bridges send no `deliveries` (empty list).
+- Since bridge TOM-267 (client 0.10.1, no API change) a **reprocess replaces
+  all parsed documents** of a message once the new run is processed: their
+  IDs change and an earlier `ParsedDocument.id` answers 404. Do not store
+  parsed document IDs across a reprocess; list the documents of the message
+  again (`client.list_parsed_documents(uuid)`) instead.
+- Since bridge TOM-268 (API 0.25.0, client 0.10.2, no change in the client)
+  every mailbox has **owners**. Only an owner changes the settings of a
+  mailbox, starts polling and grants access to its messages, in the web
+  client. `POST /users/{userId}/roles` is gone; a service account with
+  `tenant_admin` creates a mailbox paused and changes only `credential_id`
+  and `active: false` on an existing one (`403` otherwise). This client never
+  called these routes.
+- Since bridge TOM-268 stage 2b (API 0.26.0, client 0.10.3, no change in the
+  client) a mailbox credential belongs to the tenant or to exactly one
+  mailbox: `mailbox_id` on `POST /tenants/{tenantId}/mailbox-credentials` and
+  in its answers. Assigning the credential of another mailbox is answered
+  with `409`. This client never called these routes.
+- Since bridge TOM-267 (API 0.27.0, client 0.10.4, no change in the client) a
+  mailbox credential of the tenant is a mail provider: its `name` is required
+  and unique within the tenant (`409` for a taken one). Only an IMAP mailbox
+  has a credential of its own: `mailbox_id` with the type `outlook` or `gmail`
+  is answered with `422`, and so is a new `imap` credential without
+  `mailbox_id`. A mailbox takes only a credential made for its type (`409`),
+  and a credential a mailbox uses cannot be deleted (`409`). This client never
+  called these routes.
+- Since bridge TOM-267 step 3 (API 0.29.0, client 0.10.5, no change in the
+  client) an IMAP mailbox connects with two credentials: an `imap` credential
+  without `mailbox_id` is a mail provider and holds the server only (`host`,
+  `port`, `ssl`, `tls`); one with `mailbox_id` is the login of that mailbox
+  (`username`, `password`). A field of the other part is answered with `422`
+  (`IMAP_FIELD_OF_OTHER_PART`), and the `credential_id` of an IMAP mailbox
+  names the mail provider. This client never called these routes.
+- Since bridge TOM-280 (API 0.30.0, client 0.11.0) a mailbox has a
+  **verification status**. A change of a mailbox (credential, address,
+  folders) or of a credential it uses stops the mailbox until a test
+  succeeded: call `client.verify_mailbox(tenant_id, mailbox_id)` afterwards,
+  see below. Older bridges went on fetching.
 
 ## Install
 
@@ -158,6 +195,19 @@ cs = client.create_connected_system(
 systems = client.list_connected_systems(tenant_id)
 client.update_connected_system(tenant_id, cs.id, name="Odoo", base_web_url=cs.base_web_url)
 client.delete_connected_system(tenant_id, cs.id)
+```
+
+### Testing a mailbox (tenant admin)
+
+After a change of a mailbox or its credential the bridge fetches the mailbox
+only once a test succeeded (spec 0.30.0+, role `tenant_admin`):
+
+```python
+result = client.verify_mailbox(tenant_id, mailbox_id)   # waits up to 60 s
+if not result.accessible:
+    print(result.failure, result.reason)   # e.g. "credential_invalid", ...
+for warning in result.warnings:
+    print(warning.code, warning.message)
 ```
 
 ### Discovering the OAuth client configuration
